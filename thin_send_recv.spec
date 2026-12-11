@@ -10,6 +10,9 @@ Requires: /usr/sbin/thin_dump
 Requires: /usr/sbin/thin_delta
 Requires: /bin/sh
 
+# rpm on SLES 12 does not define %%make_build
+%{!?make_build: %global make_build make %{?_smp_mflags}}
+
 Source0: %{name}-%{version}.tar.gz
 BuildRoot: %{_tmppath}/%{name}-%{version}-root
 BuildRequires: flex make gcc

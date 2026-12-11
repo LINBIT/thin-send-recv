@@ -1,5 +1,5 @@
 Name: thin-send-recv
-Version: 1.1.3
+Version: 1.1.4
 Release: 1
 Summary: send and receive for LVM thin volumes
 License: GPLv3+
@@ -40,6 +40,13 @@ make install DESTDIR=$RPM_BUILD_ROOT
 %{_bindir}/*
 
 %changelog
+* Fri Dec 11 2026 Philipp Reisner <philipp.reisner@linbit.com> - 1.1.4-1
+- thin_send: clamp the last chunk to the size of the device
+- thin_recv: fix discards when the target's chunk size is larger than the source's
+- thin_recv: discard partial chunks that contain only zeroes
+- tests: run with the C locale, ship all tests in the tarball
+- rpm: fix the build on SLES 12
+
 * Wed Jan 08 2025 Moritz Wanzenböck <moritz.wanzenboeck@linbit.com> - 1.1.3-1
 - fix lock file creation not setting permission bits
 - fix RPM build instructions

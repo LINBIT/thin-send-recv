@@ -1,5 +1,7 @@
 all-src = Makefile README.md thin_delta_scanner.fl thin_delta_scanner.h thin_send_recv.c thin_send_recv.spec
-all-src += run_tests.sh $(addprefix tests/,00-volume-copy.sh 01-volume-diff.sh 02-volume-diff-with-discards.sh 03-sig-while-metadata-locked.sh)
+all-src += run_tests.sh $(addprefix tests/,00-volume-copy.sh 01-volume-diff.sh 02-volume-diff-with-discards.sh 03-sig-while-metadata-locked.sh \
+	04-detect-and-fail-incomplete-streams.sh 05-volume-diff-discards-different-chunk-size.sh \
+	06-discard-zeroed-chunks.sh 07-partial-last-chunk.sh)
 VERSION = $(shell sed -ne '/^Version:/{s/Version: \(.*\)/\1/;p;q;}' thin_send_recv.spec)
 all-obj = thin_send_recv.o thin_delta_scanner.o
 CFLAGS  ?= -o2 -Wall

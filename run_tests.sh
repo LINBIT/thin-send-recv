@@ -4,8 +4,11 @@ RED='\033[0;31m'
 GREEN='\033[0;32m'
 NC='\033[0m'
 
+# the tests parse the output of LVM tools, e.g. "0.00" versus "0,00"
+export LC_ALL=C
+
 if [ -z "$VG" ]; then
-    echo -e "You need to pass a LVM volume group with at least 12MByte free space\n" \
+    echo -e "You need to pass a LVM volume group with at least 40MByte free space\n" \
 	"in the environment variable \"VG\"." 1>&2
     exit 10
 fi

@@ -107,6 +107,8 @@ static void lockfile_unlock(int lockfile_fd);
 static int reserve_metadata_snap(const char *thin_pool_dm_path);
 static void release_metadata_snap(const char *thin_pool_dm_path);
 static uint64_t get_discard_granularity(int fd);
+static uint64_t get_dev_size(int fd);
+static uint64_t clamp_to_dev_size(uint64_t dev_size, uint64_t offset, uint64_t length);
 
 static const char *data_for_signal_handler;
 
@@ -307,6 +309,7 @@ static void thin_send_diff(const char *snap1_name, const char *snap2_name, int o
 
 	ctx.in_fd = snap2_fd;
 	ctx.out_fd = out_fd;
+	ctx.dev_size = get_dev_size(snap2_fd);
 	ctx.n_chunks = 2; /* begin and end marker count */
 	parse_diff(&ctx);
 	send_end_stream(&ctx);
@@ -369,6 +372,7 @@ static void thin_send_vol(const char *vol_name, int out_fd)
 
 	ctx.in_fd = vol_fd;
 	ctx.out_fd = out_fd;
+	ctx.dev_size = get_dev_size(vol_fd);
 	ctx.n_chunks = 2; /* begin and end marker count */
 	parse_dump(&ctx);
 	send_end_stream(&ctx);
@@ -401,8 +405,7 @@ static void thin_receive(const char *snap_name, int in_fd)
 	ctx.check_fd = open(snap_file_name, O_RDONLY | O_DIRECT | O_CLOEXEC);
 	free(snap_file_name);
 	ctx.discard_granularity = get_discard_granularity(out_fd);
-	if (ioctl(out_fd, BLKGETSIZE64, &ctx.dev_size) == -1)
-		ctx.dev_size = 0;
+	ctx.dev_size = get_dev_size(out_fd);
 	do {
 		cont = process_input(&ctx);
 	} while (cont);
@@ -577,21 +580,22 @@ static void parse_diff(struct stream_context *ctx)
 		case '/':
 			goto break_loop;
 		}
-		if (token == TK_DIFFERENT || token == TK_RIGHT_ONLY) {
-			send_chunk(in_fd, out_fd,
-				   begin * block_size * 512,
-				   length * block_size * 512,
-				   block_size * 512);
-			ctx->n_data++;
-			ctx->n_chunks++;
-		} else if (token == TK_LEFT_ONLY) {
-			send_header(out_fd,
-				    begin * block_size * 512,
-				    length * block_size * 512,
-				    CMD_UNMAP);
+		if (token != TK_DIFFERENT && token != TK_RIGHT_ONLY && token != TK_LEFT_ONLY)
+			continue;
+
+		begin *= block_size * 512;
+		length = clamp_to_dev_size(ctx->dev_size, begin, length * block_size * 512);
+		if (length == 0)
+			continue;
+
+		if (token == TK_LEFT_ONLY) {
+			send_header(out_fd, begin, length, CMD_UNMAP);
 			ctx->n_unmap++;
-			ctx->n_chunks++;
+		} else {
+			send_chunk(in_fd, out_fd, begin, length, block_size * 512);
+			ctx->n_data++;
 		}
+		ctx->n_chunks++;
 	}
 break_loop:
 	expect(TK_DIFF);
@@ -650,10 +654,12 @@ static void parse_dump(struct stream_context *ctx)
 		expect('/');
 		expect('>');
 
-		send_chunk(in_fd, out_fd,
-			   begin * block_size * 512,
-			   length * block_size * 512,
-			   block_size * 512);
+		begin *= block_size * 512;
+		length = clamp_to_dev_size(ctx->dev_size, begin, length * block_size * 512);
+		if (length == 0)
+			continue;
+
+		send_chunk(in_fd, out_fd, begin, length, block_size * 512);
 		ctx->n_chunks++;
 		ctx->n_data++;
 	}
@@ -970,8 +976,14 @@ zero_out:
 static void cmd_unmap(struct stream_context *ctx, uint64_t byte_offset, uint64_t byte_length)
 {
 	uint64_t granularity = ctx->discard_granularity;
-	uint64_t end = byte_offset + byte_length;
-	uint64_t head, tail;
+	uint64_t end, head, tail;
+
+	/* Older senders did not clamp the last chunk to the size of
+	 * the device. */
+	byte_length = clamp_to_dev_size(ctx->dev_size, byte_offset, byte_length);
+	if (byte_length == 0)
+		return;
+	end = byte_offset + byte_length;
 
 	if (granularity == 0) {
 		warn_no_discard(ctx);
@@ -993,6 +1005,27 @@ static void cmd_unmap(struct stream_context *ctx, uint64_t byte_offset, uint64_t
 		zero_out(ctx->out_fd, head, tail - head);
 	if (tail < end)
 		clear_part_of_chunk(ctx, tail, end - tail);
+}
+
+/* returns 0 if unknown */
+static uint64_t get_dev_size(int fd)
+{
+	uint64_t size;
+
+	if (ioctl(fd, BLKGETSIZE64, &size) == -1)
+		return 0;
+	return size;
+}
+
+/* thin_dump and thin_delta report whole pool chunks. When the device size is
+ * not a multiple of the chunk size, the last chunk extends beyond the end of
+ * the device. Returns the part of the range within the device, or the
+ * unchanged length if the device size is unknown (0). */
+static uint64_t clamp_to_dev_size(uint64_t dev_size, uint64_t offset, uint64_t length)
+{
+	if (dev_size == 0 || offset + length <= dev_size)
+		return length;
+	return offset < dev_size ? dev_size - offset : 0;
 }
 
 /* returns 0 if the device does not support discards, or if unknown */
